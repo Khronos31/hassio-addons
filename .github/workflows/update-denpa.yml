@@ -1,0 +1,99 @@
+name: Update Denpa
+
+on:
+  schedule:
+    - cron: '17 22 * * *' # 07:17 JST
+  workflow_dispatch:
+
+concurrency:
+  group: denpa-release-update
+
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Prepare version updates
+        id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag=$(gh api repos/danything/denpa/releases/latest --jq .tag_name)
+          python3 - "$tag" <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          version_pattern = r"[0-9]+\.[0-9]+\.[0-9]+"
+          tag = sys.argv[1]
+          if not re.fullmatch(rf"v{version_pattern}", tag):
+              sys.exit(f"Unsupported Denpa release tag: {tag!r}")
+          version = tag[1:]
+
+          dockerfile = Path("denpa/Dockerfile")
+          config = Path("denpa/config.yaml")
+          docker_text = dockerfile.read_text(encoding="utf-8")
+          config_text = config.read_text(encoding="utf-8")
+          image_tags = list(re.finditer(
+              rf"^FROM ghcr\.io/danything/denpa-aio:({version_pattern})$",
+              docker_text, re.MULTILINE,
+          ))
+          addon_versions = list(re.finditer(
+              rf'^version:[ \t]*"(({version_pattern})\.[0-9]+)"[ \t]*$',
+              config_text, re.MULTILINE,
+          ))
+          if len(image_tags) != 1 or len(addon_versions) != 1:
+              sys.exit("Expected one numeric Denpa image tag and one quoted add-on version")
+          image_tag = image_tags[0]
+          addon_version = addon_versions[0]
+          current = image_tag[1]
+          if current != addon_version[2]:
+              sys.exit("Denpa image tag and add-on version are out of sync")
+
+          if tuple(map(int, version.split("."))) <= tuple(map(int, current.split("."))):
+              print(f"Denpa {current} is already up to date with upstream {tag}.")
+              sys.exit(0)
+
+          start, end = image_tag.span(1)
+          dockerfile.write_text(docker_text[:start] + version + docker_text[end:], encoding="utf-8")
+          start, end = addon_version.span(1)
+          config.write_text(config_text[:start] + f"{version}.1" + config_text[end:], encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"version={version}\nprevious={current}", file=output)
+          PY
+
+      - name: Verify the upstream linux/amd64 image
+        if: steps.update.outputs.version != ''
+        env:
+          VERSION: ${{ steps.update.outputs.version }}
+        shell: bash
+        run: |
+          docker buildx imagetools inspect --raw "ghcr.io/danything/denpa-aio:$VERSION" \
+            | jq -e 'any(.manifests[]?; .platform.os == "linux" and .platform.architecture == "amd64")' >/dev/null
+
+      - name: Open or update the pull request
+        if: steps.update.outputs.version != ''
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: automation/update-denpa
+          add-paths: |
+            denpa/Dockerfile
+            denpa/config.yaml
+          commit-message: Update Denpa to ${{ steps.update.outputs.version }}
+          title: Update Denpa to ${{ steps.update.outputs.version }}
+          body: |
+            Updates Denpa from `${{ steps.update.outputs.previous }}` to `${{ steps.update.outputs.version }}`
+            and sets the Home Assistant add-on version to `${{ steps.update.outputs.version }}.1`.
+
+            The upstream `linux/amd64` image manifest was verified before opening this pull request.
+            [Denpa release notes](https://github.com/danything/denpa/releases/tag/v${{ steps.update.outputs.version }}).
