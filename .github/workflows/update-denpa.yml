@@ -64,10 +64,43 @@ jobs:
               print(f"Denpa {current} is already up to date with upstream {tag}.")
               sys.exit(0)
 
+          addon_version_next = f"{version}.1"
           start, end = image_tag.span(1)
-          dockerfile.write_text(docker_text[:start] + version + docker_text[end:], encoding="utf-8")
+          updated_files = {
+              dockerfile: docker_text[:start] + version + docker_text[end:],
+          }
           start, end = addon_version.span(1)
-          config.write_text(config_text[:start] + f"{version}.1" + config_text[end:], encoding="utf-8")
+          updated_files[config] = config_text[:start] + addon_version_next + config_text[end:]
+
+          for name in ("README.md", "DOCS.md"):
+              path = Path("denpa") / name
+              text = path.read_text(encoding="utf-8")
+              introduction = r"(?m)^(\[danything/denpa\]\(https://github\.com/danything/denpa\) )"
+              text, replacements = re.subn(
+                  introduction + rf"{re.escape(current)}(?= の Home Assistant)",
+                  lambda match: match[1] + version, text,
+              )
+              if replacements != 1:
+                  sys.exit(f"{path}: expected one introduction showing Denpa {current}")
+              updated_files[path] = text
+
+          changelog = Path("denpa/CHANGELOG.md")
+          changelog_text = changelog.read_text(encoding="utf-8")
+          title = "# Changelog\n\n"
+          if not changelog_text.startswith(title):
+              sys.exit(f"{changelog}: expected a Changelog heading")
+          heading = f"## {addon_version_next}"
+          if heading not in changelog_text.splitlines():
+              release_url = f"https://github.com/danything/denpa/releases/tag/{tag}"
+              entry = (
+                  f"{heading}\n\n- Denpa を {current} から {version} に更新"
+                  f"（[上流のリリースノート]({release_url})）。\n\n"
+              )
+              updated_files[changelog] = title + entry + changelog_text[len(title):]
+
+          for path, text in updated_files.items():
+              path.write_text(text, encoding="utf-8")
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print(f"version={version}\nprevious={current}", file=output)
           PY
@@ -89,11 +122,16 @@ jobs:
           add-paths: |
             denpa/Dockerfile
             denpa/config.yaml
+            denpa/README.md
+            denpa/DOCS.md
+            denpa/CHANGELOG.md
           commit-message: Update Denpa to ${{ steps.update.outputs.version }}
           title: Update Denpa to ${{ steps.update.outputs.version }}
           body: |
             Updates Denpa from `${{ steps.update.outputs.previous }}` to `${{ steps.update.outputs.version }}`
             and sets the Home Assistant add-on version to `${{ steps.update.outputs.version }}.1`.
+
+            Updates the Home Assistant app overview, documentation, and changelog.
 
             The upstream `linux/amd64` image manifest was verified before opening this pull request.
             [Denpa release notes](https://github.com/danything/denpa/releases/tag/v${{ steps.update.outputs.version }}).
