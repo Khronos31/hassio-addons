@@ -8,8 +8,12 @@ Home Assistant の **設定 → アプリ → アプリストア → ⋮ → リ
 このリポジトリの URL を足してください。
 
 ```
-https://github.com/Khronos31/hassio-addons
+https://github.com/happiesotar0/hassio-addons
 ```
+
+## Denpa の更新
+
+GitHub Actions が毎日 07:17（日本時間）に Denpa の正式リリースを確認します。`linux/amd64` のコンテナイメージが公開されていれば、更新 PR が作成されます。PR をマージしてから Home Assistant のアプリストアで更新を確認してください。GitHub の `Actions` → `Update Denpa` → `Run workflow` から手動でも確認できます。
 
 ## 中身
 
