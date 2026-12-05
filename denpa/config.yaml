@@ -1,11 +1,12 @@
 name: denpa
-version: "2.69.0.1"
+version: "2.69.0.2"
 slug: denpa
 description: "danything/denpa。PX4の同一シリアル筐体にも対応。BS/CS標準局を自動登録。EDCBやmirakcと同時にUSBは開かない。"
 url: https://github.com/danything/denpa
 arch:
   - amd64
 usb: true
+video: true
 udev: true
 init: false
 # HAOS実機では、権限なしだと8MiB要求と1MiBへのfallbackがともにEPERMで失敗した例があるため維持する。
